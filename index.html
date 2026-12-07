@@ -33,14 +33,25 @@
     #end-call-btn { position: absolute; bottom: 10px; right: 10px; width: auto; background: #dc2626; padding: 8px 16px; }
 
     #messages { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 10px; }
-    .msg { max-width: 78%; padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.4; word-wrap: break-word; }
+    .msg { max-width: 82%; padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.4; word-wrap: break-word; }
     .me { background: #2563eb; align-self: flex-start; border-bottom-right-radius: 4px; }
     .other { background: #334155; align-self: flex-end; border-bottom-left-radius: 4px; }
-    .time { font-size: 10px; opacity: 0.7; display: block; margin-top: 4px; text-align: left; }
+    .time { font-size: 10px; opacity: 0.75; display: block; margin-top: 4px; text-align: left; }
 
-    footer { background: #1e293b; padding: 10px; display: flex; gap: 8px; border-top: 1px solid #334155; }
+    audio { width: 220px; max-width: 100%; height: 36px; margin-top: 2px; border-radius: 8px; }
+
+    footer { background: #1e293b; padding: 10px; display: flex; gap: 8px; align-items: center; border-top: 1px solid #334155; }
     footer input { margin: 0; text-align: right; flex: 1; }
-    footer button { width: auto; padding: 0 20px; margin: 0; }
+    .action-btn { width: auto; padding: 0 15px; height: 44px; margin: 0; display: flex; align-items: center; justify-content: center; }
+    #mic-btn { background: #059669; font-size: 18px; }
+    #mic-btn.recording { background: #dc2626; animation: pulse 1s infinite; }
+    #send-btn { padding: 0 18px; }
+
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.07); }
+      100% { transform: scale(1); }
+    }
   </style>
 </head>
 <body>
@@ -78,12 +89,13 @@
 
     <footer>
       <input type="text" id="msg-input" placeholder="اكتب رسالتك هنا..." onkeypress="if(event.key==='Enter') sendMsg()">
-      <button onclick="sendMsg()">إرسال</button>
+      <button id="mic-btn" class="action-btn" onclick="toggleRecording()" title="تسجيل بصمة صوتية">🎤</button>
+      <button id="send-btn" class="action-btn" onclick="sendMsg()">إرسال</button>
     </footer>
   </div>
 
 <script>
-  const SECRET_PIN = "2461990"; // الرمز السري للدخول (يمكنك تغييره لأي رقم تريده)
+  const SECRET_PIN = "2461990";
   const ROOM_PREFIX = "afo_chat_77f28_private_";
 
   const firebaseConfig = {
@@ -95,7 +107,7 @@
     messagingSenderId: "540200491970",
     appId: "1:540200491970:web:8b1e8f4464fc44da97945b",
     measurementId: "G-QXS1M0J3G0"
-  };
+  };[cite: 8]
 
   firebase.initializeApp(firebaseConfig);
   const db = firebase.database();
@@ -106,6 +118,13 @@
   let peer = null;
   let currentCall = null;
   let localStream = null;
+
+  // متغيرات تسجيل البصمات الصوتية
+  let mediaRecorder = null;
+  let audioChunks = [];
+  let isRecording = false;
+  let recordTimer = null;
+  let recordSeconds = 0;
 
   function login() {
     const pin = document.getElementById("pin-input").value;
@@ -123,6 +142,11 @@
     initPeer();
   }
 
+  function getCurrentTime() {
+    const now = new Date();
+    return now.getHours().toString().padStart(2, '0') + ":" + now.getMinutes().toString().padStart(2, '0');
+  }
+
   function initChat() {
     const msgContainer = document.getElementById("messages");
     chatRef.on("value", (snapshot) => {
@@ -131,7 +155,13 @@
         const data = child.val();
         const div = document.createElement("div");
         div.className = "msg " + (data.sender === myRole ? "me" : "other");
-        div.innerHTML = `${escapeHtml(data.text)}<span class="time">${data.time || ""}</span>`;
+
+        if (data.type === "audio" && data.audio) {
+          div.innerHTML = `<div>🎤 بصمة صوتية${data.duration ? ` (${data.duration})` : ""}</div><audio controls src="${data.audio}"></audio><span class="time">${data.time || ""}</span>`;
+        } else {
+          div.innerHTML = `${escapeHtml(data.text || "")}<span class="time">${data.time || ""}</span>`;
+        }
+
         msgContainer.appendChild(div);
       });
       msgContainer.scrollTop = msgContainer.scrollHeight;
@@ -143,15 +173,89 @@
     const text = input.value.trim();
     if (!text) return;
 
-    const now = new Date();
-    const time = now.getHours().toString().padStart(2, '0') + ":" + now.getMinutes().toString().padStart(2, '0');
-
-    chatRef.push({ sender: myRole, text: text, time: time });
+    chatRef.push({
+      type: "text",
+      sender: myRole,
+      text: text,
+      time: getCurrentTime()
+    });
     input.value = "";
   }
 
+  async function toggleRecording() {
+    const micBtn = document.getElementById("mic-btn");
+    const input = document.getElementById("msg-input");
+
+    if (!isRecording) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        mediaRecorder = new MediaRecorder(stream);
+        audioChunks = [];
+        recordSeconds = 0;
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data.size > 0) audioChunks.push(event.data);
+        };
+
+        mediaRecorder.onstop = () => {
+          clearInterval(recordTimer);
+          stream.getTracks().forEach(track => track.stop());
+
+          const durationText = formatDuration(recordSeconds);
+          const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
+
+          // حد أقصى تقريبي للحفاظ على سرعة الإرسال في قاعدة البيانات (حوالي 60 ثانية)
+          if (recordSeconds > 60) {
+            alert("الرجاء جعل البصمة الصوتية 60 ثانية أو أقل لضمان سرعة الإرسال.");
+            return;
+          }
+
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            chatRef.push({
+              type: "audio",
+              sender: myRole,
+              audio: reader.result,
+              duration: durationText,
+              time: getCurrentTime()
+            });
+          };
+          reader.readAsDataURL(blob);
+        };
+
+        mediaRecorder.start();
+        isRecording = true;
+        micBtn.classList.add("recording");
+        micBtn.innerHTML = "⏹️";
+        input.placeholder = "جاري التسجيل... 00:00 (اضغط ⏹️ للإرسال)";
+
+        recordTimer = setInterval(() => {
+          recordSeconds++;
+          input.placeholder = `جاري التسجيل... ${formatDuration(recordSeconds)} (اضغط ⏹️ للإرسال)`;
+        }, 1000);
+
+      } catch (err) {
+        alert("يرجى السماح بالوصول إلى المايكروفون لتسجيل البصمات الصوتية.");
+      }
+    } else {
+      isRecording = false;
+      micBtn.classList.remove("recording");
+      micBtn.innerHTML = "🎤";
+      input.placeholder = "اكتب رسالتك هنا...";
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+      }
+    }
+  }
+
+  function formatDuration(sec) {
+    const m = Math.floor(sec / 60).toString().padStart(2, '0');
+    const s = (sec % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
   function clearChat() {
-    if (confirm("هل تريد حذف جميع الرسائل نهائياً من الطرفين؟")) {
+    if (confirm("هل تريد حذف جميع الرسائل والبصمات نهائياً من الطرفين؟")) {
       chatRef.remove();
     }
   }
