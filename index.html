@@ -16,8 +16,11 @@
     #login-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; padding: 20px; text-align: center; }
     .card { background: #1e293b; padding: 25px; border-radius: 16px; width: 100%; max-width: 340px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }
     input, select { width: 100%; padding: 12px; margin: 10px 0; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 16px; text-align: center; }
+    select:disabled { opacity: 0.85; background: #1e293b; }
+    .role-hint { font-size: 12px; color: #38bdf8; margin: -4px 0 6px; min-height: 18px; }
     button { width: 100%; padding: 12px; border: none; border-radius: 10px; background: #2563eb; color: #fff; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 5px; }
     button:active { opacity: 0.8; }
+    .secondary-btn { background: #334155; font-size: 13px; padding: 9px; margin-top: 10px; }
 
     #chat-screen { display: none; flex-direction: column; height: 100%; }
     header { background: #1e293b; padding: 12px 15px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; gap: 8px; }
@@ -48,7 +51,6 @@
     .chat-img { max-width: 100%; max-height: 240px; border-radius: 10px; display: block; margin-top: 4px; cursor: pointer; }
     audio { width: 220px; max-width: 100%; height: 36px; margin-top: 4px; border-radius: 8px; }
 
-    /* عارض الصور المكبرة */
     #img-modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.92); z-index: 999; align-items: center; justify-content: center; padding: 15px; }
     #img-modal img { max-width: 100%; max-height: 90%; border-radius: 12px; }
 
@@ -76,8 +78,10 @@
         <option value="user1">الطرف الأول (أنا)</option>
         <option value="user2">الطرف الثاني</option>
       </select>
+      <div id="role-hint" class="role-hint"></div>
       <input type="password" id="pin-input" placeholder="أدخل الرمز السري" inputmode="numeric">
       <button id="login-btn" type="button">دخول</button>
+      <button class="secondary-btn" type="button" onclick="resetRoles()">إعادة ضبط الأدوار</button>
       <p id="error-msg" style="color:#f87171; font-size:13px; display:none;">الرمز غير صحيح!</p>
     </div>
   </div>
@@ -120,6 +124,7 @@
 <script>
   const SECRET_PIN = "2461990";
   const ROOM_PREFIX = "afo_chat_77f28_private_";
+  const AUTO_LOCK_ON_HIDE = true; // اجعلها false إذا لم ترغب بالقفل التلقائي عند تبديل التطبيق
 
   const firebaseConfig = {
     apiKey: "AIzaSyBPrK9ZZrKHWIKAQoZoLu2lnl6OWHRLxs",
@@ -135,6 +140,7 @@
   firebase.initializeApp(firebaseConfig);
   const db = firebase.database();
   const chatRef = db.ref("private_messages");
+  const rolesRef = db.ref("active_roles");
 
   let myRole = "";
   let otherRole = "";
@@ -142,6 +148,7 @@
   let peer = null;
   let currentCall = null;
   let localStream = null;
+  let isLoggedIn = false;
 
   let mediaRecorder = null;
   let audioChunks = [];
@@ -150,6 +157,36 @@
   let recordSeconds = 0;
 
   document.getElementById("login-btn").addEventListener("click", login);
+  watchRoleAssignment();
+
+  function watchRoleAssignment() {
+    rolesRef.on("value", (snap) => {
+      if (isLoggedIn) return;
+      const roles = snap.val() || {};
+      const selectEl = document.getElementById("user-role");
+      const hintEl = document.getElementById("role-hint");
+
+      if (roles.user1 && !roles.user2) {
+        selectEl.value = "user2";
+        selectEl.disabled = true;
+        hintEl.textContent = "الطرف الأول محجوز الآن — تم تحديد الطرف الثاني تلقائياً";
+      } else if (roles.user2 && !roles.user1) {
+        selectEl.value = "user1";
+        selectEl.disabled = true;
+        hintEl.textContent = "الطرف الثاني محجوز الآن — تم تحديد الطرف الأول تلقائياً";
+      } else {
+        selectEl.disabled = false;
+        hintEl.textContent = "";
+      }
+    });
+  }
+
+  function resetRoles() {
+    rolesRef.remove();
+    const selectEl = document.getElementById("user-role");
+    selectEl.disabled = false;
+    document.getElementById("role-hint").textContent = "تمت إعادة ضبط الأدوار";
+  }
 
   function login() {
     const pin = document.getElementById("pin-input").value.trim();
@@ -160,8 +197,17 @@
     document.getElementById("error-msg").style.display = "none";
     document.getElementById("pin-input").value = "";
 
-    myRole = document.getElementById("user-role").value;
+    const selectEl = document.getElementById("user-role");
+    myRole = selectEl.value;
     otherRole = (myRole === "user1") ? "user2" : "user1";
+    isLoggedIn = true;
+
+    const myRoleSlotRef = rolesRef.child(myRole);
+    myRoleSlotRef.onDisconnect().remove();
+    myRoleSlotRef.set(true);
+
+    document.getElementById("my-status").textContent =
+      myRole === "user1" ? "أنا: الطرف الأول" : "أنا: الطرف الثاني";
 
     document.getElementById("login-screen").style.display = "none";
     document.getElementById("chat-screen").style.display = "flex";
@@ -172,7 +218,10 @@
   }
 
   function lockApp() {
+    if (!isLoggedIn) return;
+    isLoggedIn = false;
     endCall();
+
     if (isRecording && mediaRecorder && mediaRecorder.state !== "inactive") {
       isRecording = false;
       clearInterval(recordTimer);
@@ -181,9 +230,14 @@
       document.getElementById("mic-btn").innerHTML = "🎤";
       document.getElementById("msg-input").placeholder = "اكتب رسالتك هنا...";
     }
+
     if (myPresenceRef) {
       myPresenceRef.set({ online: false, lastSeen: getCurrentTime() });
     }
+    if (myRole) {
+      rolesRef.child(myRole).remove();
+    }
+
     document.getElementById("chat-screen").style.display = "none";
     document.getElementById("login-screen").style.display = "flex";
   }
@@ -194,16 +248,19 @@
     const connectedRef = db.ref(".info/connected");
 
     connectedRef.on("value", (snap) => {
-      if (snap.val() === true) {
+      if (snap.val() === true && isLoggedIn) {
         myPresenceRef.onDisconnect().set({ online: false, lastSeen: getCurrentTime() });
         myPresenceRef.set({ online: true, lastSeen: getCurrentTime() });
       }
     });
 
     document.addEventListener("visibilitychange", () => {
-      if (!myPresenceRef) return;
+      if (!isLoggedIn || !myPresenceRef) return;
       if (document.hidden) {
         myPresenceRef.set({ online: false, lastSeen: getCurrentTime() });
+        if (AUTO_LOCK_ON_HIDE) {
+          lockApp();
+        }
       } else {
         myPresenceRef.set({ online: true, lastSeen: getCurrentTime() });
       }
