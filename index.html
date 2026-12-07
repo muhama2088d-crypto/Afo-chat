@@ -34,6 +34,8 @@
     .icon-btn { width: auto; padding: 8px 10px; margin: 0; font-size: 14px; border-radius: 8px; }
     .call-btn { background: #16a34a; }
     .video-btn { background: #0284c7; }
+    .alert-btn { background: #d97706; }
+    .alert-btn.muted { background: #334155; opacity: 0.7; }
     .lock-btn { background: #475569; }
     .clear-btn { background: #dc2626; }
 
@@ -95,6 +97,7 @@
       <div class="header-actions">
         <button class="icon-btn call-btn" type="button" onclick="startCall(false)" title="اتصال صوتي">📞</button>
         <button class="icon-btn video-btn" type="button" onclick="startCall(true)" title="اتصال فيديو">📹</button>
+        <button id="alert-btn" class="icon-btn alert-btn" type="button" onclick="toggleAlerts()" title="تشغيل/كتم التنبيهات">🔔</button>
         <button class="icon-btn lock-btn" type="button" onclick="lockApp()" title="قفل سريع">🔒</button>
         <button class="icon-btn clear-btn" type="button" onclick="clearChat()" title="حذف المحادثة">🗑️</button>
       </div>
@@ -124,7 +127,7 @@
 <script>
   const SECRET_PIN = "2461990";
   const ROOM_PREFIX = "afo_chat_77f28_private_";
-  const AUTO_LOCK_ON_HIDE = true; // اجعلها false إذا لم ترغب بالقفل التلقائي عند تبديل التطبيق
+  const AUTO_LOCK_ON_HIDE = true;
 
   const firebaseConfig = {
     apiKey: "AIzaSyBPrK9ZZrKHWIKAQoZoLu2lnl6OWHRLxs",
@@ -150,6 +153,11 @@
   let localStream = null;
   let isLoggedIn = false;
 
+  // إعدادات التنبيهات
+  let alertsEnabled = true;
+  let initialMessagesLoaded = false;
+  let audioCtx = null;
+
   let mediaRecorder = null;
   let audioChunks = [];
   let isRecording = false;
@@ -158,6 +166,64 @@
 
   document.getElementById("login-btn").addEventListener("click", login);
   watchRoleAssignment();
+
+  function unlockAudioContext() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    if (!audioCtx) {
+      audioCtx = new AudioContextClass();
+    }
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
+  function playAlertTone() {
+    if (!alertsEnabled) return;
+
+    if (navigator.vibrate) {
+      navigator.vibrate([120, 60, 120]);
+    }
+
+    try {
+      unlockAudioContext();
+      if (!audioCtx) return;
+
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(740, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.14);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.23);
+    } catch (e) {}
+  }
+
+  function toggleAlerts() {
+    alertsEnabled = !alertsEnabled;
+    const btn = document.getElementById("alert-btn");
+    if (alertsEnabled) {
+      btn.classList.remove("muted");
+      btn.innerHTML = "🔔";
+      btn.title = "التنبيهات مفعّلة (اضغط للكتم)";
+      unlockAudioContext();
+      playAlertTone();
+    } else {
+      btn.classList.add("muted");
+      btn.innerHTML = "🔕";
+      btn.title = "التنبيهات مكتومة (اضغط للتشغيل)";
+    }
+  }
 
   function watchRoleAssignment() {
     rolesRef.on("value", (snap) => {
@@ -194,6 +260,7 @@
       document.getElementById("error-msg").style.display = "block";
       return;
     }
+    unlockAudioContext();
     document.getElementById("error-msg").style.display = "none";
     document.getElementById("pin-input").value = "";
 
@@ -201,6 +268,7 @@
     myRole = selectEl.value;
     otherRole = (myRole === "user1") ? "user2" : "user1";
     isLoggedIn = true;
+    initialMessagesLoaded = false;
 
     const myRoleSlotRef = rolesRef.child(myRole);
     myRoleSlotRef.onDisconnect().remove();
@@ -220,6 +288,7 @@
   function lockApp() {
     if (!isLoggedIn) return;
     isLoggedIn = false;
+    initialMessagesLoaded = false;
     endCall();
 
     if (isRecording && mediaRecorder && mediaRecorder.state !== "inactive") {
@@ -291,6 +360,8 @@
 
   function initChat() {
     const msgContainer = document.getElementById("messages");
+    chatRef.off();
+
     chatRef.on("value", (snapshot) => {
       msgContainer.innerHTML = "";
       snapshot.forEach((child) => {
@@ -310,10 +381,20 @@
         msgContainer.appendChild(div);
       });
       msgContainer.scrollTop = msgContainer.scrollHeight;
+      initialMessagesLoaded = true;
+    });
+
+    chatRef.on("child_added", (snapshot) => {
+      if (!initialMessagesLoaded || !isLoggedIn) return;
+      const data = snapshot.val();
+      if (data && data.sender && data.sender !== myRole) {
+        playAlertTone();
+      }
     });
   }
 
   function sendMsg() {
+    unlockAudioContext();
     const input = document.getElementById("msg-input");
     const text = input.value.trim();
     if (!text) return;
@@ -328,6 +409,7 @@
   }
 
   function sendImage(fileInput) {
+    unlockAudioContext();
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
 
@@ -372,6 +454,7 @@
   }
 
   async function toggleRecording() {
+    unlockAudioContext();
     const micBtn = document.getElementById("mic-btn");
     const input = document.getElementById("msg-input");
 
@@ -452,6 +535,7 @@
     if (peer) return;
     peer = new Peer(ROOM_PREFIX + myRole);
     peer.on("call", (call) => {
+      playAlertTone();
       if (confirm("مكالمة واردة.. هل تريد الرد؟")) {
         navigator.mediaDevices.getUserMedia({ video: true, audio: true })
           .catch(() => navigator.mediaDevices.getUserMedia({ video: false, audio: true }))
@@ -467,6 +551,7 @@
   }
 
   function startCall(withVideo) {
+    unlockAudioContext();
     navigator.mediaDevices.getUserMedia({ video: withVideo, audio: true })
       .then((stream) => {
         localStream = stream;
