@@ -20,11 +20,18 @@
     button:active { opacity: 0.8; }
 
     #chat-screen { display: none; flex-direction: column; height: 100%; }
-    header { background: #1e293b; padding: 12px 15px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; }
-    .header-actions { display: flex; gap: 8px; }
-    .icon-btn { width: auto; padding: 8px 12px; margin: 0; font-size: 14px; border-radius: 8px; }
+    header { background: #1e293b; padding: 12px 15px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; gap: 8px; }
+    .status-wrap { display: flex; flex-direction: column; text-align: right; min-width: 0; }
+    #my-status { font-weight: bold; font-size: 13px; color: #38bdf8; }
+    #other-status { font-size: 12px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .online-dot { color: #22c55e; font-weight: bold; }
+    .offline-dot { color: #94a3b8; }
+
+    .header-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .icon-btn { width: auto; padding: 8px 10px; margin: 0; font-size: 14px; border-radius: 8px; }
     .call-btn { background: #16a34a; }
     .video-btn { background: #0284c7; }
+    .lock-btn { background: #475569; }
     .clear-btn { background: #dc2626; }
 
     #call-area { display: none; background: #000; position: relative; height: 240px; width: 100%; border-bottom: 1px solid #334155; }
@@ -71,10 +78,14 @@
 
   <div id="chat-screen">
     <header>
-      <span id="status-text" style="font-weight:bold; font-size:14px;">متصل ●</span>
+      <div class="status-wrap">
+        <span id="my-status">حسابي متصل</span>
+        <span id="other-status">جاري التحقق من الطرف الآخر...</span>
+      </div>
       <div class="header-actions">
         <button class="icon-btn call-btn" type="button" onclick="startCall(false)" title="اتصال صوتي">📞</button>
         <button class="icon-btn video-btn" type="button" onclick="startCall(true)" title="اتصال فيديو">📹</button>
+        <button class="icon-btn lock-btn" type="button" onclick="lockApp()" title="قفل سريع">🔒</button>
         <button class="icon-btn clear-btn" type="button" onclick="clearChat()" title="حذف المحادثة">🗑️</button>
       </div>
     </header>
@@ -115,6 +126,7 @@
 
   let myRole = "";
   let otherRole = "";
+  let myPresenceRef = null;
   let peer = null;
   let currentCall = null;
   let localStream = null;
@@ -134,6 +146,8 @@
       return;
     }
     document.getElementById("error-msg").style.display = "none";
+    document.getElementById("pin-input").value = "";
+
     myRole = document.getElementById("user-role").value;
     otherRole = (myRole === "user1") ? "user2" : "user1";
 
@@ -141,7 +155,59 @@
     document.getElementById("chat-screen").style.display = "flex";
 
     initChat();
+    initPresence();
     initPeer();
+  }
+
+  function lockApp() {
+    endCall();
+    if (isRecording && mediaRecorder && mediaRecorder.state !== "inactive") {
+      isRecording = false;
+      clearInterval(recordTimer);
+      mediaRecorder.stop();
+      document.getElementById("mic-btn").classList.remove("recording");
+      document.getElementById("mic-btn").innerHTML = "🎤";
+      document.getElementById("msg-input").placeholder = "اكتب رسالتك هنا...";
+    }
+    if (myPresenceRef) {
+      myPresenceRef.set({ online: false, lastSeen: getCurrentTime() });
+    }
+    document.getElementById("chat-screen").style.display = "none";
+    document.getElementById("login-screen").style.display = "flex";
+  }
+
+  function initPresence() {
+    myPresenceRef = db.ref("presence/" + myRole);
+    const otherPresenceRef = db.ref("presence/" + otherRole);
+    const connectedRef = db.ref(".info/connected");
+
+    connectedRef.on("value", (snap) => {
+      if (snap.val() === true) {
+        myPresenceRef.onDisconnect().set({ online: false, lastSeen: getCurrentTime() });
+        myPresenceRef.set({ online: true, lastSeen: getCurrentTime() });
+      }
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (!myPresenceRef) return;
+      if (document.hidden) {
+        myPresenceRef.set({ online: false, lastSeen: getCurrentTime() });
+      } else {
+        myPresenceRef.set({ online: true, lastSeen: getCurrentTime() });
+      }
+    });
+
+    otherPresenceRef.on("value", (snap) => {
+      const statusEl = document.getElementById("other-status");
+      const val = snap.val();
+      if (val && val.online) {
+        statusEl.innerHTML = `<span class="online-dot">●</span> الطرف الآخر متصل الآن`;
+      } else if (val && val.lastSeen) {
+        statusEl.innerHTML = `<span class="offline-dot">○</span> آخر ظهور ${val.lastSeen}`;
+      } else {
+        statusEl.innerHTML = `<span class="offline-dot">○</span> غير متصل حالياً`;
+      }
+    });
   }
 
   function getCurrentTime() {
@@ -262,6 +328,7 @@
   }
 
   function initPeer() {
+    if (peer) return;
     peer = new Peer(ROOM_PREFIX + myRole);
     peer.on("call", (call) => {
       if (confirm("مكالمة واردة.. هل تريد الرد؟")) {
