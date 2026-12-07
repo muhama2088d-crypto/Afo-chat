@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>المفكرة السريعة</title>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+    
+    #login-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; padding: 20px; text-align: center; }
+    .card { background: #1e293b; padding: 25px; border-radius: 16px; width: 100%; max-width: 340px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }
+    input, select { width: 100%; padding: 12px; margin: 10px 0; border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 16px; text-align: center; }
+    button { width: 100%; padding: 12px; border: none; border-radius: 10px; background: #2563eb; color: #fff; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 5px; }
+    button:active { opacity: 0.8; }
+
+    #chat-screen { display: none; flex-direction: column; height: 100%; }
+    header { background: #1e293b; padding: 12px 15px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155; }
+    .header-actions { display: flex; gap: 8px; }
+    .icon-btn { width: auto; padding: 8px 12px; margin: 0; font-size: 14px; border-radius: 8px; }
+    .call-btn { background: #16a34a; }
+    .video-btn { background: #0284c7; }
+    .clear-btn { background: #dc2626; }
+
+    #call-area { display: none; background: #000; position: relative; height: 240px; width: 100%; border-bottom: 1px solid #334155; }
+    #remote-video { width: 100%; height: 100%; object-fit: cover; }
+    #local-video { width: 90px; height: 120px; object-fit: cover; position: absolute; bottom: 10px; left: 10px; border-radius: 8px; border: 2px solid #fff; }
+    #end-call-btn { position: absolute; bottom: 10px; right: 10px; width: auto; background: #dc2626; padding: 8px 16px; }
+
+    #messages { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 10px; }
+    .msg { max-width: 78%; padding: 10px 14px; border-radius: 14px; font-size: 15px; line-height: 1.4; word-wrap: break-word; }
+    .me { background: #2563eb; align-self: flex-start; border-bottom-right-radius: 4px; }
+    .other { background: #334155; align-self: flex-end; border-bottom-left-radius: 4px; }
+    .time { font-size: 10px; opacity: 0.7; display: block; margin-top: 4px; text-align: left; }
+
+    footer { background: #1e293b; padding: 10px; display: flex; gap: 8px; border-top: 1px solid #334155; }
+    footer input { margin: 0; text-align: right; flex: 1; }
+    footer button { width: auto; padding: 0 20px; margin: 0; }
+  </style>
+</head>
+<body>
+
+  <div id="login-screen">
+    <div class="card">
+      <h3 style="margin-top:0;">الوصول الخاص</h3>
+      <select id="user-role">
+        <option value="user1">الطرف الأول (أنا)</option>
+        <option value="user2">الطرف الثاني</option>
+      </select>
+      <input type="password" id="pin-input" placeholder="أدخل الرمز السري" inputmode="numeric">
+      <button onclick="login()">دخول</button>
+      <p id="error-msg" style="color:#f87171; font-size:13px; display:none;">الرمز غير صحيح!</p>
+    </div>
+  </div>
+
+  <div id="chat-screen">
+    <header>
+      <span id="status-text" style="font-weight:bold; font-size:14px;">متصل ●</span>
+      <div class="header-actions">
+        <button class="icon-btn call-btn" onclick="startCall(false)" title="اتصال صوتي">📞</button>
+        <button class="icon-btn video-btn" onclick="startCall(true)" title="اتصال فيديو">📹</button>
+        <button class="icon-btn clear-btn" onclick="clearChat()" title="حذف المحادثة">🗑️</button>
+      </div>
+    </header>
+
+    <div id="call-area">
+      <video id="remote-video" autoplay playsinline></video>
+      <video id="local-video" autoplay playsinline muted></video>
+      <button id="end-call-btn" onclick="endCall()">إنهاء المكالمة</button>
+    </div>
+
+    <div id="messages"></div>
+
+    <footer>
+      <input type="text" id="msg-input" placeholder="اكتب رسالتك هنا..." onkeypress="if(event.key==='Enter') sendMsg()">
+      <button onclick="sendMsg()">إرسال</button>
+    </footer>
+  </div>
+
+<script>
+  const SECRET_PIN = "2461990"; // الرمز السري للدخول (يمكنك تغييره لأي رقم تريده)
+  const ROOM_PREFIX = "afo_chat_77f28_private_";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyBPrK9ZZrKHWIKAQoZoLu2lnl6OWHRLxs",
+    authDomain: "my---chat-77f28.firebaseapp.com",
+    databaseURL: "https://my---chat-77f28-default-rtdb.firebaseio.com",
+    projectId: "my---chat-77f28",
+    storageBucket: "my---chat-77f28.firebasestorage.app",
+    messagingSenderId: "540200491970",
+    appId: "1:540200491970:web:8b1e8f4464fc44da97945b",
+    measurementId: "G-QXS1M0J3G0"
+  };
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+  const chatRef = db.ref("private_messages");
+
+  let myRole = "";
+  let otherRole = "";
+  let peer = null;
+  let currentCall = null;
+  let localStream = null;
+
+  function login() {
+    const pin = document.getElementById("pin-input").value;
+    if (pin !== SECRET_PIN) {
+      document.getElementById("error-msg").style.display = "block";
+      return;
+    }
+    myRole = document.getElementById("user-role").value;
+    otherRole = (myRole === "user1") ? "user2" : "user1";
+
+    document.getElementById("login-screen").style.display = "none";
+    document.getElementById("chat-screen").style.display = "flex";
+
+    initChat();
+    initPeer();
+  }
+
+  function initChat() {
+    const msgContainer = document.getElementById("messages");
+    chatRef.on("value", (snapshot) => {
+      msgContainer.innerHTML = "";
+      snapshot.forEach((child) => {
+        const data = child.val();
+        const div = document.createElement("div");
+        div.className = "msg " + (data.sender === myRole ? "me" : "other");
+        div.innerHTML = `${escapeHtml(data.text)}<span class="time">${data.time || ""}</span>`;
+        msgContainer.appendChild(div);
+      });
+      msgContainer.scrollTop = msgContainer.scrollHeight;
+    });
+  }
+
+  function sendMsg() {
+    const input = document.getElementById("msg-input");
+    const text = input.value.trim();
+    if (!text) return;
+
+    const now = new Date();
+    const time = now.getHours().toString().padStart(2, '0') + ":" + now.getMinutes().toString().padStart(2, '0');
+
+    chatRef.push({ sender: myRole, text: text, time: time });
+    input.value = "";
+  }
+
+  function clearChat() {
+    if (confirm("هل تريد حذف جميع الرسائل نهائياً من الطرفين؟")) {
+      chatRef.remove();
+    }
+  }
+
+  function initPeer() {
+    peer = new Peer(ROOM_PREFIX + myRole);
+    peer.on("call", (call) => {
+      if (confirm("مكالمة واردة.. هل تريد الرد؟")) {
+        navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+          .catch(() => navigator.mediaDevices.getUserMedia({ video: false, audio: true }))
+          .then((stream) => {
+            localStream = stream;
+            document.getElementById("local-video").srcObject = stream;
+            document.getElementById("call-area").style.display = "block";
+            call.answer(stream);
+            handleCallStream(call);
+          });
+      }
+    });
+  }
+
+  function startCall(withVideo) {
+    navigator.mediaDevices.getUserMedia({ video: withVideo, audio: true })
+      .then((stream) => {
+        localStream = stream;
+        document.getElementById("local-video").srcObject = stream;
+        document.getElementById("call-area").style.display = "block";
+        const call = peer.call(ROOM_PREFIX + otherRole, stream);
+        handleCallStream(call);
+      })
+      .catch(() => alert("يرجى السماح بالوصول للمايكروفون/الكاميرا من إعدادات المتصفح."));
+  }
+
+  function handleCallStream(call) {
+    currentCall = call;
+    call.on("stream", (remoteStream) => {
+      document.getElementById("remote-video").srcObject = remoteStream;
+    });
+    call.on("close", endCall);
+  }
+
+  function endCall() {
+    if (currentCall) currentCall.close();
+    if (localStream) localStream.getTracks().forEach(track => track.stop());
+    document.getElementById("call-area").style.display = "none";
+  }
+
+  function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+</script>
+</body>
+</html>
