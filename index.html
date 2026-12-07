@@ -64,7 +64,7 @@
         <option value="user2">الطرف الثاني</option>
       </select>
       <input type="password" id="pin-input" placeholder="أدخل الرمز السري" inputmode="numeric">
-      <button onclick="login()">دخول</button>
+      <button id="login-btn" type="button">دخول</button>
       <p id="error-msg" style="color:#f87171; font-size:13px; display:none;">الرمز غير صحيح!</p>
     </div>
   </div>
@@ -73,24 +73,24 @@
     <header>
       <span id="status-text" style="font-weight:bold; font-size:14px;">متصل ●</span>
       <div class="header-actions">
-        <button class="icon-btn call-btn" onclick="startCall(false)" title="اتصال صوتي">📞</button>
-        <button class="icon-btn video-btn" onclick="startCall(true)" title="اتصال فيديو">📹</button>
-        <button class="icon-btn clear-btn" onclick="clearChat()" title="حذف المحادثة">🗑️</button>
+        <button class="icon-btn call-btn" type="button" onclick="startCall(false)" title="اتصال صوتي">📞</button>
+        <button class="icon-btn video-btn" type="button" onclick="startCall(true)" title="اتصال فيديو">📹</button>
+        <button class="icon-btn clear-btn" type="button" onclick="clearChat()" title="حذف المحادثة">🗑️</button>
       </div>
     </header>
 
     <div id="call-area">
       <video id="remote-video" autoplay playsinline></video>
       <video id="local-video" autoplay playsinline muted></video>
-      <button id="end-call-btn" onclick="endCall()">إنهاء المكالمة</button>
+      <button id="end-call-btn" type="button" onclick="endCall()">إنهاء المكالمة</button>
     </div>
 
     <div id="messages"></div>
 
     <footer>
       <input type="text" id="msg-input" placeholder="اكتب رسالتك هنا..." onkeypress="if(event.key==='Enter') sendMsg()">
-      <button id="mic-btn" class="action-btn" onclick="toggleRecording()" title="تسجيل بصمة صوتية">🎤</button>
-      <button id="send-btn" class="action-btn" onclick="sendMsg()">إرسال</button>
+      <button id="mic-btn" class="action-btn" type="button" onclick="toggleRecording()" title="تسجيل بصمة صوتية">🎤</button>
+      <button id="send-btn" class="action-btn" type="button" onclick="sendMsg()">إرسال</button>
     </footer>
   </div>
 
@@ -107,7 +107,7 @@
     messagingSenderId: "540200491970",
     appId: "1:540200491970:web:8b1e8f4464fc44da97945b",
     measurementId: "G-QXS1M0J3G0"
-  };[cite: 8]
+  };
 
   firebase.initializeApp(firebaseConfig);
   const db = firebase.database();
@@ -119,19 +119,21 @@
   let currentCall = null;
   let localStream = null;
 
-  // متغيرات تسجيل البصمات الصوتية
   let mediaRecorder = null;
   let audioChunks = [];
   let isRecording = false;
   let recordTimer = null;
   let recordSeconds = 0;
 
+  document.getElementById("login-btn").addEventListener("click", login);
+
   function login() {
-    const pin = document.getElementById("pin-input").value;
+    const pin = document.getElementById("pin-input").value.trim();
     if (pin !== SECRET_PIN) {
       document.getElementById("error-msg").style.display = "block";
       return;
     }
+    document.getElementById("error-msg").style.display = "none";
     myRole = document.getElementById("user-role").value;
     otherRole = (myRole === "user1") ? "user2" : "user1";
 
@@ -204,7 +206,6 @@
           const durationText = formatDuration(recordSeconds);
           const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
 
-          // حد أقصى تقريبي للحفاظ على سرعة الإرسال في قاعدة البيانات (حوالي 60 ثانية)
           if (recordSeconds > 60) {
             alert("الرجاء جعل البصمة الصوتية 60 ثانية أو أقل لضمان سرعة الإرسال.");
             return;
