@@ -132,8 +132,7 @@
   const SECRET_PIN = "2461990";
   const ROOM_PREFIX = "afo_chat_77f28_private_";
   const AUTO_LOCK_ON_HIDE = true;
-  // ضع هنا مفتاح VAPID العام من Firebase Console -> Project Settings -> Cloud Messaging -> Web Push certificates
-  const VAPID_PUBLIC_KEY = "";
+  const VAPID_PUBLIC_KEY = "BCwI7EWaofb5PhBvgDlwlbr5ZvNURddMJE0QIY0Phrj6uvLnti6L8eM5Qj6q8OkTmH8PYTqXU-UZRnz3Id-JMAI";
 
   const firebaseConfig = {
     apiKey: "AIzaSyBPrK9ZZrKHWIKAQoZoLu2lnl6OWHRLxs",
@@ -209,7 +208,7 @@
         alert("تم تسجيل جهازك بنجاح لاستقبال الإشعارات!");
       }
     } catch (err) {
-      alert("تأكد من إضافة VAPID_PUBLIC_KEY من إعدادات Firebase Cloud Messaging ثم أعد المحاولة.");
+      alert("تعذر تسجيل الإشعارات: تأكد من فتح الموقع عبر HTTPS ومن وجود ملف firebase-messaging-sw.js.");
     }
   }
 
