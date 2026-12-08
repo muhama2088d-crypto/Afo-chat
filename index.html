@@ -8,6 +8,7 @@
   <title>المفكرة السريعة</title>
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-messaging-compat.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
   <style>
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
@@ -30,10 +31,12 @@
     .online-dot { color: #22c55e; font-weight: bold; }
     .offline-dot { color: #94a3b8; }
 
-    .header-actions { display: flex; gap: 6px; flex-shrink: 0; }
-    .icon-btn { width: auto; padding: 8px 10px; margin: 0; font-size: 14px; border-radius: 8px; }
+    .header-actions { display: flex; gap: 5px; flex-shrink: 0; }
+    .icon-btn { width: auto; padding: 8px 9px; margin: 0; font-size: 14px; border-radius: 8px; }
     .call-btn { background: #16a34a; }
     .video-btn { background: #0284c7; }
+    .push-btn { background: #7c3aed; }
+    .push-btn.enabled { background: #0d9488; }
     .alert-btn { background: #d97706; }
     .alert-btn.muted { background: #334155; opacity: 0.7; }
     .lock-btn { background: #475569; }
@@ -97,6 +100,7 @@
       <div class="header-actions">
         <button class="icon-btn call-btn" type="button" onclick="startCall(false)" title="اتصال صوتي">📞</button>
         <button class="icon-btn video-btn" type="button" onclick="startCall(true)" title="اتصال فيديو">📹</button>
+        <button id="push-btn" class="icon-btn push-btn" type="button" onclick="enablePushNotifications()" title="تفعيل إشعارات الخلفية">📲</button>
         <button id="alert-btn" class="icon-btn alert-btn" type="button" onclick="toggleAlerts()" title="تشغيل/كتم التنبيهات">🔔</button>
         <button class="icon-btn lock-btn" type="button" onclick="lockApp()" title="قفل سريع">🔒</button>
         <button class="icon-btn clear-btn" type="button" onclick="clearChat()" title="حذف المحادثة">🗑️</button>
@@ -128,6 +132,8 @@
   const SECRET_PIN = "2461990";
   const ROOM_PREFIX = "afo_chat_77f28_private_";
   const AUTO_LOCK_ON_HIDE = true;
+  // ضع هنا مفتاح VAPID العام من Firebase Console -> Project Settings -> Cloud Messaging -> Web Push certificates
+  const VAPID_PUBLIC_KEY = "";
 
   const firebaseConfig = {
     apiKey: "AIzaSyBPrK9ZZrKHWIKAQoZoLu2lnl6OWHRLxs",
@@ -144,6 +150,12 @@
   const db = firebase.database();
   const chatRef = db.ref("private_messages");
   const rolesRef = db.ref("active_roles");
+  const tokensRef = db.ref("fcm_tokens");
+
+  let messaging = null;
+  if (firebase.messaging && firebase.messaging.isSupported()) {
+    messaging = firebase.messaging();
+  }
 
   let myRole = "";
   let otherRole = "";
@@ -153,7 +165,6 @@
   let localStream = null;
   let isLoggedIn = false;
 
-  // إعدادات التنبيهات
   let alertsEnabled = true;
   let initialMessagesLoaded = false;
   let audioCtx = null;
@@ -166,6 +177,41 @@
 
   document.getElementById("login-btn").addEventListener("click", login);
   watchRoleAssignment();
+
+  async function enablePushNotifications() {
+    if (!("Notification" in window) || !messaging) {
+      alert("هذا المتصفح لا يدعم إشعارات الويب المباشرة.");
+      return;
+    }
+
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        alert("لم يتم منح إذن الإشعارات.");
+        return;
+      }
+
+      const swReg = await navigator.serviceWorker.register("firebase-messaging-sw.js");
+      const tokenOptions = { serviceWorkerRegistration: swReg };
+      if (VAPID_PUBLIC_KEY && VAPID_PUBLIC_KEY.trim() !== "") {
+        tokenOptions.vapidKey = VAPID_PUBLIC_KEY.trim();
+      }
+
+      const token = await messaging.getToken(tokenOptions);
+      if (token && myRole) {
+        await tokensRef.child(myRole).set({
+          token: token,
+          updatedAt: getCurrentTime()
+        });
+        const btn = document.getElementById("push-btn");
+        btn.classList.add("enabled");
+        btn.title = "إشعارات الخلفية مفعّلة لهذا الجهاز";
+        alert("تم تسجيل جهازك بنجاح لاستقبال الإشعارات!");
+      }
+    } catch (err) {
+      alert("تأكد من إضافة VAPID_PUBLIC_KEY من إعدادات Firebase Cloud Messaging ثم أعد المحاولة.");
+    }
+  }
 
   function unlockAudioContext() {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
